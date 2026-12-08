@@ -8,7 +8,7 @@ add_compile_options(-Wall -Wextra -O2)
 
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
-# rclcpp_components: full package in Yocto; the RB3 image has only the runtime
+# rclcpp_components: full package in Yocto; the target image has only the runtime
 # library, so on target point RCLCPP_COMPONENTS_INCLUDE_DIR at its headers
 # (header-only NodeFactory is all tracking_odom needs to load CameraNode).
 find_package(rclcpp_components QUIET)
@@ -18,7 +18,7 @@ find_package(geometry_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(OpenCV REQUIRED COMPONENTS core imgproc video calib3d imgcodecs)
 
-# qrb_ros_camera dmabuf input (QrbRosImageTypeAdapter). The RB3 image ships the
+# qrb_ros_camera dmabuf input (QrbRosImageTypeAdapter). The target image ships the
 # qrb_ros_camera headers and libraries but not the dmabuf_transport headers:
 # point DMABUF_TRANSPORT_INCLUDE_DIR at a copy (Yocto sysroot) when building there.
 # Yocto passes -DREQUIRE_DMABUF=ON: without the dmabuf input tracking_odom
@@ -72,10 +72,10 @@ endif()
 add_executable(flow_synthetic_test test/synthetic_test.cpp)
 target_link_libraries(flow_synthetic_test tracking_odom_core ${OpenCV_LIBS})
 
-# On-target builds on the RB3 image: exported ROS libraries pull in the
+# On-target builds on the target image: exported ROS libraries pull in the
 # *_rosidl_generator_py.so files, whose Py* symbols only libpython provides.
 # Use only for on-target test builds; the Yocto build links normally.
-option(ALLOW_SHLIB_UNDEFINED "link executables with --allow-shlib-undefined (RB3 on-target build)" OFF)
+option(ALLOW_SHLIB_UNDEFINED "link executables with --allow-shlib-undefined (on-target build)" OFF)
 if(ALLOW_SHLIB_UNDEFINED)
   target_link_options(tracking_odom PRIVATE "LINKER:--allow-shlib-undefined")
   target_link_options(flow_synthetic_test PRIVATE "LINKER:--allow-shlib-undefined")
