@@ -1,0 +1,10 @@
+# qrb_ros_camera::CameraNode inside tracking_odom (node name tracking_camera)
+/**/tracking_camera:
+  ros__parameters:
+    cameraId: 1                 # OV9282 while both sensors are connected
+    width: 1280
+    height: 720
+    fps: 30
+    # 0 = stamp is the sensor time (needed for odometry); 1 = publish time
+    publish_latency_type: 0
+    camera_info_path: /opt/qcom/qirp-sdk/usr/share/qrb_ros_camera/config/camera_info_ov9282.yaml

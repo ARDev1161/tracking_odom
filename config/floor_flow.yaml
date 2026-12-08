@@ -1,0 +1,21 @@
+/**/floor_flow:
+  ros__parameters:
+    input_mode: dmabuf          # dmabuf (in-process with the camera) or ros
+    image_topic: image          # relative: /rb3/tracking/image
+    frame_id: base_link         # = odom_ros2 source.<id>.sensor_frame
+    compensate_lever_arm: true
+    # camera centred on the rear caster axle (URDF caster_pos_x = -0.3)
+    cam_x_m: -0.3
+    cam_y_m: 0.0
+    # nominal intrinsics (camera_info_ov9282.yaml), not calibrated
+    fx: 563.333
+    cx: 640.0
+    cy: 400.0
+    height_m: 0.12              # TODO measure the optical centre above the floor
+    height_std_m: 0.01
+    scale: 0.5
+    # (du, dv) of the camera over the floor -> (x, y) base: image up = forward,
+    # image right = robot right. Verify by pushing the robot forward / left.
+    img_to_base: [0.0, -1.0, -1.0, 0.0]
+    ignore_mask: ''             # PNG, 0 = ignore: wheels incl. caster swivel range
+    fix_clock_step: true
