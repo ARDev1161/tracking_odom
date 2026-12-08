@@ -1,7 +1,7 @@
 /**/floor_flow:
   ros__parameters:
     input_mode: dmabuf          # dmabuf (in-process with the camera) or ros
-    image_topic: image          # relative: /rb3/tracking/image
+    image_topic: image          # relative: /tracking/image
     frame_id: base_link         # = odom_ros2 source.<id>.sensor_frame
     compensate_lever_arm: true
     # camera centred on the rear caster axle (URDF caster_pos_x = -0.3)

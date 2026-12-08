@@ -81,8 +81,8 @@ public:
       if (p.ignore_mask.empty()) {throw std::runtime_error("cannot read ignore_mask " + mask);}
     }
     // Stamps from qrb_ros_camera with publish_latency_type 0 are the sensor
-    // time plus a BOOTTIME->ROS offset taken once at start. The RB3 has no RTC,
-    // so an NTP step later shifts them; re-apply the current offset.
+    // time plus a BOOTTIME->ROS offset taken once at start. On a board without an
+    // RTC an NTP step later shifts them; re-apply the current offset.
     fix_clock_step_ = declare_parameter("fix_clock_step", true);
     offset0_ = ros_minus_boot();
     est_ = std::make_unique<FlowEstimator>(p);

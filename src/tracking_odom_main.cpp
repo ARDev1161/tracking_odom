@@ -6,7 +6,7 @@
 // converts to bgr8 only while such subscribers exist.
 //
 // usage: tracking_odom --camera-params cam.yaml --flow-params flow.yaml
-//                      [--namespace /rb3/tracking] [--camera-lib path] [ros args]
+//                      [--namespace /tracking] [--camera-lib path] [ros args]
 // Parameter files use node names "tracking_camera" and "floor_flow".
 #include <cstring>
 #include <memory>
@@ -38,7 +38,7 @@ rclcpp::NodeOptions node_options(
 
 int main(int argc, char ** argv)
 {
-  std::string cam_params, flow_params, ns = "/rb3/tracking";
+  std::string cam_params, flow_params, ns = "/tracking";
   std::string cam_lib = "/opt/qcom/qirp-sdk/usr/lib/libcamera_component.so";
   std::vector<char *> rest{argv[0]};
   for (int i = 1; i < argc; ++i) {
