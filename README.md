@@ -36,14 +36,13 @@ Alternatives considered:
   time. qrb_ros_camera adds a BOOTTIME->ROS offset taken once at start; the
   RB3 has no RTC, so after an NTP step the node re-applies the current offset
   (`fix_clock_step`).
-- The on-demand `beerbot-camera@tracking` service must not hold camera 1 at
-  the same time (one owner per camera). For odometry the camera has to run
-  all the time anyway: replace that service with one running `tracking_odom`.
+- No other qrb_ros_camera client may hold the same camera at the same time
+  (one owner per camera). For odometry the camera has to run all the time
+  anyway, so `tracking_odom` should be the only owner of the tracking camera.
 
 ## Process rights
 
-The qmmf client needs what `beerbot-camera@.service` grants: user beerbot,
-`SupplementaryGroups=video`, `AmbientCapabilities=CAP_SYS_PTRACE` (buffer fds
+The qmmf client needs: a user in the `video` group (DRM device and DMA heap), `AmbientCapabilities=CAP_SYS_PTRACE` (buffer fds
 are taken from cam-server). Without CAP_SYS_PTRACE the session starts but no
 frame ever arrives - the stock qrb_ros_camera binary behaves the same.
 Parameter files must use `/**/tracking_camera:` / `/**/floor_flow:` keys (the
@@ -51,7 +50,7 @@ nodes live in a namespace).
 
 ## Measured on the RB3 (2026-12-08, office dark, robot standing)
 
-Run with the tracking service stopped, via setpriv with the rights above:
+Run with the other camera client stopped, via setpriv with the rights above:
 camera 29.9 fps, flow processed ~28 fps (12 frames dropped in ~40 s, pair dt
 median 34 ms, max 101 ms), processing median 29 ms / p90 33 ms (LK 18 ms,
 stats 8.5 ms, phase correlation 2.3 ms) - close to the 33 ms frame budget;
@@ -62,11 +61,10 @@ All frames invalid (dark), nothing published on `~/twist`, as expected.
 
 ## Build
 
-Yocto: recipe `tracking-odom` in beerbot_yocto meta-beerbot (needs
-rclcpp_components, dmabuf-transport, qrb-ros-camera; builds with
-`-DREQUIRE_DMABUF=ON`). The image runs it as `beerbot-tracking-odom.service`
-with parameters in `/etc/beerbot/tracking-odom-camera.yaml` and
-`/etc/beerbot/tracking-odom-flow.yaml`. On the RB3 image (no -dev files for those):
+Yocto: ordinary ament_cmake package (needs rclcpp_components,
+dmabuf-transport, qrb-ros-camera); pass `-DREQUIRE_DMABUF=ON` so the build
+fails instead of dropping the dmabuf camera input. Run it as a service with the
+process rights above. On the RB3 image (no -dev files for those):
 
 ```
 colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release \

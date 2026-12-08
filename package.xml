@@ -3,7 +3,7 @@
   <name>tracking_odom</name>
   <version>0.1.0</version>
   <description>Downward tracking camera floor optical flow -> metric velocity for odom_ros2 (floor_flow_xy)</description>
-  <maintainer email="dev@example.com">beerbot</maintainer>
+  <maintainer email="ARDev1161@users.noreply.github.com">ARDev1161</maintainer>
   <license>Proprietary</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
   <depend>rclcpp</depend>
