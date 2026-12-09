@@ -8,3 +8,10 @@
     # 0 = stamp is the sensor time (needed for odometry); 1 = publish time
     publish_latency_type: 0
     camera_info_path: /opt/qcom/qirp-sdk/usr/share/qrb_ros_camera/config/camera_info_ov9282.yaml
+    # Manual capture controls (needs the qrb_ros_camera exposure patch). The ISP has no
+    # working AE/denoise for this sensor: 0/0 = auto (noisy, overexposed under lights).
+    # Check the "result frame ...: exposure ... ns, sensitivity ..." log lines and the
+    # logged sensitivity / exposure ranges, then tune. Short exposure = less blur.
+    exposure_time_ns: 1000000   # 1 ms
+    sensitivity: 100            # ISO-like gain, raise only if the floor is too dark
+    noise_reduction_mode: 2     # 0 off, 1 fast, 2 high quality, -1 HAL default
