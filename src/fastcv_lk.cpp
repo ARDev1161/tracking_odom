@@ -56,10 +56,15 @@ struct FastcvLk::Impl
       f.size = g.size();
       f.levels = levels;
       // own level buffers (mixing fcvPyramidDelete with the DSP-offload allocator crashed)
+      uint32_t w = static_cast<uint32_t>(g.cols), h = static_cast<uint32_t>(g.rows);
       for (int i = 0; i < levels; ++i) {
-        const uint32_t w = static_cast<uint32_t>(g.cols) >> i, h = static_cast<uint32_t>(g.rows) >> i;
+        if (i > 0) {  // FastCV halves rounding up (45 rows -> 23): sizes must match its output
+          w = (w + 1u) >> 1;
+          h = (h + 1u) >> 1;
+        }
         const uint32_t st = (w + 7u) & ~7u;
-        f.lvl[i] = static_cast<uint8_t *>(fcvMemAlloc(st * h, 16));
+        // + 16 rows of slack: an overflow here corrupted the heap
+        f.lvl[i] = static_cast<uint8_t *>(fcvMemAlloc(st * (h + 16u), 16));
         if (!f.lvl[i]) {
           release(f);
           return false;
