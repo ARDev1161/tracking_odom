@@ -12,6 +12,7 @@
     # working AE/denoise for this sensor: 0/0 = auto (noisy, overexposed under lights).
     # Check the "result frame ...: exposure ... ns, sensitivity ..." log lines and the
     # logged sensitivity / exposure ranges, then tune. Short exposure = less blur.
-    exposure_time_ns: 1000000   # 1 ms
-    sensitivity: 100            # ISO-like gain, raise only if the floor is too dark
+    exposure_time_ns: 0         # 0 = auto exposure (manual 1 ms made the image too dark)
+    sensitivity: 0              # 0 = auto gain; manual value turns AE off
     noise_reduction_mode: 2     # 0 off, 1 fast, 2 high quality, -1 HAL default
+    edge_mode: 0                # ISP sharpening off (it amplifies noise); -1 HAL default

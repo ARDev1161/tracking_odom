@@ -65,10 +65,20 @@ cv::Mat bandpass(const cv::Mat & gray, double lo, double hi)
 {
   // DoG band-pass + per-frame normalisation: removes sensor noise, vignetting
   // and slow illumination changes; features and flow see the floor texture.
+  // The wide blur is computed on a downscaled image (a Gaussian of sigma 8 on the full
+  // image cost 22 ms of CPU per frame; 1/4 size with sigma 2 gives the same low-pass).
   cv::Mat g, b1, b2, out;
   gray.convertTo(g, CV_32F);
   cv::GaussianBlur(g, b1, cv::Size(), lo);
-  cv::GaussianBlur(g, b2, cv::Size(), hi);
+  const int f = std::min(4, std::max(1, static_cast<int>(hi / 2.0)));
+  if (f > 1) {
+    cv::Mat small;
+    cv::resize(g, small, cv::Size(g.cols / f, g.rows / f), 0, 0, cv::INTER_AREA);
+    cv::GaussianBlur(small, small, cv::Size(), hi / f);
+    cv::resize(small, b2, g.size(), 0, 0, cv::INTER_LINEAR);
+  } else {
+    cv::GaussianBlur(g, b2, cv::Size(), hi);
+  }
   cv::Mat d = b1 - b2;
   cv::Scalar mean, sd;
   cv::meanStdDev(d, mean, sd);
@@ -77,10 +87,16 @@ cv::Mat bandpass(const cv::Mat & gray, double lo, double hi)
 }
 
 FlowEstimator::FlowEstimator(const FlowParams & p)
-: p_(p), A_(p.img_to_base[0], p.img_to_base[1], p.img_to_base[2], p.img_to_base[3]) {}
+: p_(p), A_(p.img_to_base[0], p.img_to_base[1], p.img_to_base[2], p.img_to_base[3])
+{
+  if (p_.use_fastcv && FastcvLk::available()) {lk_ = std::make_unique<FastcvLk>(p_.fastcv_mode);}
+}
+
+FlowEstimator::~FlowEstimator() = default;
 
 void FlowEstimator::reset()
 {
+  stats_age_ = 0;
   prev_.reset();
   prev_shift_.reset();
 }
@@ -122,10 +138,18 @@ void FlowEstimator::frame_stats(
   }
   m["p1"] = p1;
   m["p99"] = p99;
-  const double s = noise_sigma(g, usable);
-  m["sigma"] = std::isnan(s) ? -1.0 : s;
-  double tex = 0.0;
-  if (m["sigma"] > 0) {
+  // Noise level and texture SNR change slowly: refresh them every stats_every frames.
+  const bool refresh = stats_age_ == 0 || stats_age_ >= p_.stats_every;
+  double tex = cached_tex_;
+  if (refresh) {
+    const double s = noise_sigma(g, usable);
+    cached_sigma_ = std::isnan(s) ? -1.0 : s;
+    stats_age_ = 0;
+  }
+  ++stats_age_;
+  m["sigma"] = cached_sigma_;
+  const double s = cached_sigma_;
+  if (refresh && m["sigma"] > 0) {
     cv::Mat g2, u2;
     cv::resize(g, g2, cv::Size(g.cols / 2, g.rows / 2), 0, 0, cv::INTER_NEAREST);
     cv::resize(usable, u2, g2.size(), 0, 0, cv::INTER_NEAREST);
@@ -139,7 +163,10 @@ void FlowEstimator::frame_stats(
     }
     // pure noise of sigma gives Sobel gradient variance 12 sigma^2
     tex = median_of(std::move(vals)) / std::max(12.0 * s * s, 1e-3);
+  } else if (refresh) {
+    tex = 0.0;
   }
+  cached_tex_ = tex;
   m["tex_snr"] = tex;
   if (m["usable"] < p_.min_usable) {why.emplace_back("usable_area");}
   if (p99 - p1 < p_.min_range) {why.emplace_back("dynamic_range");}
@@ -153,11 +180,15 @@ FlowResult FlowEstimator::process(const cv::Mat & g, int64_t t_ns)
   cv::Mat usable;
   frame_stats(g, usable, res.metrics, res.why);
   cv::Mat bp = bandpass(g, p_.dog_lo, p_.dog_hi);
+  cv::Mat bph, usableh;
+  cv::resize(bp, bph, cv::Size(g.cols / 2, g.rows / 2), 0, 0, cv::INTER_AREA);
+  cv::resize(usable, usableh, bph.size(), 0, 0, cv::INTER_NEAREST);
+  bool fast_ok = lk_ && lk_->push_frame(bp, p_.fastcv_levels);
   auto & m = res.metrics;
   m["t_stats_ms"] = ms_since(tm);
 
   std::optional<Prev> prev = std::move(prev_);
-  prev_ = Prev{t_ns, bp, usable, res.why.empty()};
+  prev_ = Prev{t_ns, bp, bph, usable, usableh, res.why.empty()};
   res.stamp_ns = t_ns;
   if (!prev) {
     res.why.emplace_back("no_previous");
@@ -176,7 +207,13 @@ FlowResult FlowEstimator::process(const cv::Mat & g, int64_t t_ns)
 
   tm = std::chrono::steady_clock::now();
   std::vector<cv::Point2f> p0;
-  cv::goodFeaturesToTrack(prev->bp, p0, p_.max_corners, 0.01, p_.min_dist, prev->usable, 7);
+  if (p_.features_half) {
+    cv::goodFeaturesToTrack(
+      prev->bph, p0, p_.max_corners, 0.01, p_.min_dist / 2.0, prev->usableh, 5);
+    for (auto & q : p0) {q = q * 2.0f + cv::Point2f(0.5f, 0.5f);}  // half-res pixel centre
+  } else {
+    cv::goodFeaturesToTrack(prev->bp, p0, p_.max_corners, 0.01, p_.min_dist, prev->usable, 7);
+  }
   std::set<std::pair<int, int>> cells;
   for (const auto & q : p0) {
     cells.emplace(static_cast<int>(q.x * p_.grid_x / w), static_cast<int>(q.y * p_.grid_y / h));
@@ -202,10 +239,18 @@ FlowResult FlowEstimator::process(const cv::Mat & g, int64_t t_ns)
     for (const auto & q : p0) {p1.push_back(q + *prev_shift_);}
     flags = cv::OPTFLOW_USE_INITIAL_FLOW;
   }
-  cv::calcOpticalFlowPyrLK(prev->bp, bp, p0, p1, st, err, win, p_.levels, crit, flags);
-  pb = p0;
-  cv::calcOpticalFlowPyrLK(bp, prev->bp, p1, pb, st2, err, win, p_.levels, crit,
-    cv::OPTFLOW_USE_INITIAL_FLOW);
+  bool done = false;
+  if (fast_ok && lk_->has_pair()) {
+    done = lk_->forward(p0, p1, st, prev_shift_.has_value(), p_.fastcv_win) &&
+      lk_->backward(p1, pb, st2, p_.fastcv_win);
+  }
+  if (!done) {  // OpenCV (p1 still holds the constant-velocity guess, if any)
+    cv::calcOpticalFlowPyrLK(prev->bp, bp, p0, p1, st, err, win, p_.levels, crit, flags);
+    pb = p0;
+    cv::calcOpticalFlowPyrLK(bp, prev->bp, p1, pb, st2, err, win, p_.levels, crit,
+      cv::OPTFLOW_USE_INITIAL_FLOW);
+  }
+  m["fastcv"] = done ? 1.0 : 0.0;
   std::vector<cv::Point2f> g0, g1;
   for (size_t i = 0; i < p0.size(); ++i) {
     const bool inside = p1[i].x >= 0 && p1[i].x < w && p1[i].y >= 0 && p1[i].y < h;
@@ -239,6 +284,17 @@ FlowResult FlowEstimator::process(const cv::Mat & g, int64_t t_ns)
     r2 += px * px + py * py;
   }
   const double resid = std::sqrt(r2 / std::max(n_in, 1));
+  // rotation uncertainty: point noise over the spread of inliers around their centroid
+  cv::Point2d ctr(0, 0);
+  for (size_t i = 0; i < g0.size(); ++i) {if (inl[i]) {ctr += cv::Point2d(g0[i]);}}
+  ctr *= 1.0 / std::max(n_in, 1);
+  double spread2 = 0.0;
+  for (size_t i = 0; i < g0.size(); ++i) {
+    if (inl[i]) {
+      const cv::Point2d d = cv::Point2d(g0[i]) - ctr;
+      spread2 += d.x * d.x + d.y * d.y;
+    }
+  }
   m["inliers"] = n_in;
   m["inlier_ratio"] = n_in / static_cast<double>(g0.size());
   m["resid_px"] = resid;
@@ -246,6 +302,9 @@ FlowResult FlowEstimator::process(const cv::Mat & g, int64_t t_ns)
   if (n_in < p_.min_inliers || m["inlier_ratio"] < p_.min_inlier_ratio) {
     res.why.emplace_back("flow_inliers");
   }
+  // A floor seen by a fixed camera keeps its scale; a fit that stretches the
+  // image is a bad fit (or a tilted / non-planar view), not a motion.
+  if (std::abs(m["scale_change"] - 1.0) > p_.max_scale_dev) {res.why.emplace_back("scale");}
   const double rot = std::atan2(b, a);
   // floor motion at the principal point (the floor point under the camera)
   const double pcx = p_.cx * p_.scale, pcy = p_.cy * p_.scale;
@@ -257,10 +316,8 @@ FlowResult FlowEstimator::process(const cv::Mat & g, int64_t t_ns)
   // dense cross-check (translation only), on a 2x smaller image
   tm = std::chrono::steady_clock::now();
   cv::Mat a0, a1;
-  cv::resize(prev->bp, a0, cv::Size(w / 2, h / 2), 0, 0, cv::INTER_AREA);
-  cv::resize(bp, a1, a0.size(), 0, 0, cv::INTER_AREA);
-  a0.convertTo(a0, CV_32F);
-  a1.convertTo(a1, CV_32F);
+  prev->bph.convertTo(a0, CV_32F);
+  bph.convertTo(a1, CV_32F);
   if (hann_.size() != a0.size()) {cv::createHanningWindow(hann_, a0.size(), CV_32F);}
   double resp = 0.0;
   const cv::Point2d sh = cv::phaseCorrelate(a0, a1, hann_, &resp) * 2.0;
@@ -286,6 +343,8 @@ FlowResult FlowEstimator::process(const cv::Mat & g, int64_t t_ns)
   res.vx = v_cam[0] + wz * p_.cam_y_m;  // remove w x r
   res.vy = v_cam[1] - wz * p_.cam_x_m;
   res.wz = wz;
+  const double sig_rot = std::max(resid, 0.1) / std::sqrt(std::max(spread2, 1.0));
+  res.var_wz = std::pow(sig_rot / dt, 2) + p_.var_floor_wz;
 
   // covariance: pixel noise of the fit + height (scale) error + floor
   const double sig_px = std::max(resid, 0.1) / std::sqrt(std::max(n_in, 1));

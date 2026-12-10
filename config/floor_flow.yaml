@@ -19,3 +19,11 @@
     img_to_base: [0.0, -1.0, -1.0, 0.0]
     ignore_mask: ''             # PNG, 0 = ignore: wheels incl. caster swivel range
     fix_clock_step: true
+    # CPU: Lucas-Kanade on Qualcomm FastCV instead of OpenCV (31 ms -> 2 ms of CPU per frame
+    # pair, same accuracy). Falls back to OpenCV when the build has no FastCV.
+    use_fastcv: true
+    fastcv_mode: 0              # 0 CPU/NEON (lowest latency), 1 performance, 2 DSP offload
+    fastcv_win: 9
+    fastcv_levels: 5
+    features_half: true         # corners on the half-resolution image
+    stats_every: 5              # noise sigma / texture SNR refresh interval, frames

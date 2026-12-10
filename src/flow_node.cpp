@@ -75,6 +75,17 @@ public:
     p.min_inliers = declare_parameter("min_inliers", d.min_inliers);
     p.min_inlier_ratio = declare_parameter("min_inlier_ratio", d.min_inlier_ratio);
     p.var_floor = declare_parameter("var_floor", d.var_floor);
+    p.var_floor_wz = declare_parameter("var_floor_wz", d.var_floor_wz);
+    p.max_scale_dev = declare_parameter("max_scale_dev", d.max_scale_dev);
+    p.use_fastcv = declare_parameter("use_fastcv", d.use_fastcv);
+    p.fastcv_mode = declare_parameter("fastcv_mode", d.fastcv_mode);
+    p.fastcv_win = declare_parameter("fastcv_win", d.fastcv_win);
+    p.fastcv_levels = declare_parameter("fastcv_levels", d.fastcv_levels);
+    p.stats_every = declare_parameter("stats_every", d.stats_every);
+    p.features_half = declare_parameter("features_half", d.features_half);
+    // angular.z of the output is the yaw rate from the image rotation (needs a
+    // consumer model that reads it, e.g. camera_twist_se2); NaN otherwise.
+    publish_yaw_rate_ = declare_parameter("publish_yaw_rate", false);
     const auto mask = declare_parameter("ignore_mask", std::string(""));
     if (!mask.empty()) {
       p.ignore_mask = cv::imread(mask, cv::IMREAD_GRAYSCALE);
@@ -233,18 +244,19 @@ private:
         out.header.frame_id = frame_id_;
         out.twist.twist.linear.x = r.vx;
         out.twist.twist.linear.y = r.vy;
-        out.twist.twist.angular.z = std::nan("");
+        out.twist.twist.angular.z = publish_yaw_rate_ ? r.wz : std::nan("");
         out.twist.covariance[0] = r.cov_xy[0];
         out.twist.covariance[1] = r.cov_xy[1];
         out.twist.covariance[6] = r.cov_xy[2];
         out.twist.covariance[7] = r.cov_xy[3];
+        if (publish_yaw_rate_) {out.twist.covariance[35] = r.var_wz;}
         twist_pub_->publish(out);
       }
       std::ostringstream js;
       js << "{\"stamp_ns\":" << r.stamp_ns << ",\"valid\":" << (r.valid ? "true" : "false")
          << ",\"why\":[";
       for (size_t i = 0; i < r.why.size(); ++i) {js << (i ? "," : "") << '"' << r.why[i] << '"';}
-      js << "],\"vx\":" << r.vx << ",\"vy\":" << r.vy << ",\"wz_image\":" << r.wz
+      js << "],\"var_wz\":" << r.var_wz << ",\"vx\":" << r.vx << ",\"vy\":" << r.vy << ",\"wz_image\":" << r.wz
          << ",\"proc_ms\":" << proc_ms << ",\"dropped\":" << dropped;
       for (const auto & kv : r.metrics) {
         js << ",\"" << kv.first << "\":" << (std::isfinite(kv.second) ? kv.second : -1.0);
@@ -271,6 +283,7 @@ private:
   int64_t offset0_ = 0;
   std::unique_ptr<FlowEstimator> est_;
   cv::Mat last_copy_;
+  bool publish_yaw_rate_ = false;
   rclcpp::Publisher<geometry_msgs::msg::TwistWithCovarianceStamped>::SharedPtr twist_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr status_pub_;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr image_sub_;

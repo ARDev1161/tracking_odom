@@ -14,11 +14,14 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include <opencv2/core.hpp>
+
+#include "tracking_odom/fastcv_lk.hpp"
 
 namespace tracking_odom
 {
@@ -45,6 +48,13 @@ struct FlowParams
   int win = 21;
   double dog_lo = 1.0;
   double dog_hi = 8.0;
+  // CPU savers (the flow ran at ~200% of a core, see README)
+  bool use_fastcv = false;  // LK on FastCV (needs a build with FastCV; falls back to OpenCV)
+  int fastcv_mode = 0;      // 0 CPU/NEON, 1 performance, 2 DSP offload
+  int fastcv_win = 9;       // LK window (odd); FastCV suggests 5, 7 or 9
+  int fastcv_levels = 5;    // its small window needs one level more than OpenCV's 21 px
+  int stats_every = 5;      // noise sigma / texture SNR are refreshed every N frames
+  bool features_half = true;  // corners on the half-resolution image (3x cheaper)
   double fb_px = 0.5;
   double ransac_px = 1.0;
   double max_dt_s = 0.2;
@@ -59,6 +69,8 @@ struct FlowParams
   double max_pc_disagree_px = 3.0;
   double min_pc_resp = 0.2;
   double var_floor = 1e-4;  // (m/s)^2
+  double var_floor_wz = 1e-4;  // (rad/s)^2, added to the fitted yaw-rate variance
+  double max_scale_dev = 0.05;  // |similarity scale - 1| above this is not a flat floor
 };
 
 struct FlowResult
@@ -70,6 +82,7 @@ struct FlowResult
   double vy = 0.0;
   double wz = 0.0;       // from image rotation, rad/s (used for the lever arm)
   std::array<double, 4> cov_xy{0, 0, 0, 0};
+  double var_wz = 0.0;   // (rad/s)^2, scale-free: image rotation = robot yaw
   std::map<std::string, double> metrics;
 };
 
@@ -77,6 +90,7 @@ class FlowEstimator
 {
 public:
   explicit FlowEstimator(const FlowParams & p);
+  ~FlowEstimator();
   void reset();
   const FlowParams & params() const {return p_;}
   // gray: CV_8U at processing resolution (already scaled by params().scale)
@@ -87,7 +101,9 @@ private:
   {
     int64_t t_ns;
     cv::Mat bp;
+    cv::Mat bph;     // bp at half resolution (corners, phase correlation)
     cv::Mat usable;
+    cv::Mat usableh;
     bool ok;
   };
   void frame_stats(
@@ -101,6 +117,10 @@ private:
   std::optional<cv::Point2f> prev_shift_;
   cv::Mat mask_cache_;
   cv::Mat hann_;
+  std::unique_ptr<FastcvLk> lk_;
+  int stats_age_ = 0;
+  double cached_sigma_ = -1.0;
+  double cached_tex_ = 0.0;
 };
 
 // helpers, exposed for tests
