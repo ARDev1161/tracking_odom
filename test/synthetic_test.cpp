@@ -5,7 +5,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
 #include <random>
+#include <sys/resource.h>
 #include <vector>
 
 #include <opencv2/imgproc.hpp>
@@ -59,6 +63,16 @@ cv::Mat render(double X, double Y, double th, double camx, double camy)
   return small;
 }
 
+int g_fastcv = -1;  // -1 OpenCV, else FastCV mode
+bool g_half = true;
+
+double cpu_seconds()
+{
+  rusage r;
+  getrusage(RUSAGE_SELF, &r);
+  return r.ru_utime.tv_sec + r.ru_utime.tv_usec * 1e-6 + r.ru_stime.tv_sec + r.ru_stime.tv_usec * 1e-6;
+}
+
 bool run(double vx, double vy, double wz, double camx, double camy)
 {
   FlowParams p;
@@ -68,18 +82,26 @@ bool run(double vx, double vy, double wz, double camx, double camy)
   p.height_m = HM;
   p.cam_x_m = camx;
   p.cam_y_m = camy;
+  p.use_fastcv = g_fastcv >= 0;
+  p.fastcv_mode = g_fastcv < 0 ? 0 : g_fastcv;
+  p.features_half = g_half;
   FlowEstimator est(p);
   double X = 0, Y = 0, th = 0;
   std::vector<double> ex, ey, ew;
-  double ms = 0;
+  std::map<std::string, double> tm;
+  double ms = 0, cpu_ms = 0;
   for (int i = 0; i < 20; ++i) {
+    const cv::Mat img = render(X, Y, th, camx, camy);
+    const double c0 = cpu_seconds();
     auto t0 = cv::getTickCount();
-    auto r = est.process(render(X, Y, th, camx, camy), static_cast<int64_t>(i / FPS * 1e9));
+    auto r = est.process(img, static_cast<int64_t>(i / FPS * 1e9));
     ms += (cv::getTickCount() - t0) * 1000.0 / cv::getTickFrequency();
+    cpu_ms += (cpu_seconds() - c0) * 1000.0;
     if (r.valid) {
       ex.push_back(r.vx);
       ey.push_back(r.vy);
       ew.push_back(r.wz);
+      for (const char * k : {"t_stats_ms", "t_lk_ms", "t_pc_ms"}) {tm[k] += r.metrics.count(k) ? r.metrics.at(k) : 0.0;}
     } else if (i > 0) {
       std::printf("   invalid frame %d:", i);
       for (auto & w : r.why) {std::printf(" %s", w.c_str());}
@@ -97,16 +119,24 @@ bool run(double vx, double vy, double wz, double camx, double camy)
     };
   const double mx = med(ex), my = med(ey), mw = med(ew);
   const bool ok = ex.size() > 10 && std::abs(mx - vx) < 0.02 && std::abs(my - vy) < 0.02 &&
-    std::abs(mw - wz) < 0.05;
+    std::abs(mw - wz) < 0.03;
   std::printf("%s true v=(%.2f, %.2f) wz=%.2f cam=(%.2f, %.2f) -> est (%.3f, %.3f) wz=%.3f "
-    "valid=%zu, %.1f ms/frame incl. render\n", ok ? "OK  " : "FAIL", vx, vy, wz, camx, camy,
-    mx, my, mw, ex.size(), ms / 20);
+    "valid=%zu, process %.1f ms wall, %.1f ms cpu per frame\n", ok ? "OK  " : "FAIL", vx, vy, wz, camx, camy,
+    mx, my, mw, ex.size(), ms / 20, cpu_ms / 20);
+  if (std::getenv("STAGES") && !ex.empty()) {
+    std::printf("     stages (wall ms): stats+dog %.1f, corners+LK+fit %.1f, phase-corr %.1f\n", tm["t_stats_ms"] / ex.size(), tm["t_lk_ms"] / ex.size(), tm["t_pc_ms"] / ex.size());
+  }
   return ok;
 }
 }  // namespace
 
-int main()
+int main(int argc, char ** argv)
 {
+  for (int i = 1; i < argc; ++i) {
+    if (!std::strcmp(argv[i], "--fastcv") && i + 1 < argc) {g_fastcv = std::atoi(argv[++i]);}
+    if (!std::strcmp(argv[i], "--full-res-corners")) {g_half = false;}
+  }
+  std::printf("backend: %s, corners on %s image\n", g_fastcv < 0 ? "OpenCV" : "FastCV", g_half ? "half-res" : "full-res");
   make_floor();
   bool ok = true;
   ok &= run(0.3, 0.0, 0.0, 0, 0);
@@ -116,6 +146,9 @@ int main()
   ok &= run(0.2, 0.0, 0.5, 0.25, 0.05);
   ok &= run(0.2, 0.0, 0.5, -0.3, 0.0);
   ok &= run(0.5, 0.0, 0.0, 0, 0);
+  ok &= run(0.0, 0.0, 1.0, -0.3, 0.0);   // spin on the spot, camera 0.3 m off the origin
+  ok &= run(0.0, 0.0, -1.0, -0.3, 0.0);
+  ok &= run(0.2, 0.0, -0.8, -0.3, 0.0);
   std::printf("%s\n", ok ? "PASS" : "FAILED");
   return ok ? 0 : 1;
 }

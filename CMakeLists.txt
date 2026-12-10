@@ -41,11 +41,32 @@ else()
   message(WARNING "qrb_ros_camera dmabuf input: OFF (headers/libs not found)")
 endif()
 
-add_library(tracking_odom_core SHARED src/flow_estimator.cpp)
+# Qualcomm FastCV (NEON / Hexagon DSP): Lucas-Kanade in 1-2 ms of CPU instead of ~30 ms.
+# Optional: without fastcv.h + libfastcvopt FlowEstimator always uses OpenCV.
+find_path(FASTCV_INCLUDE_DIR fastcv.h PATH_SUFFIXES fastcv)
+find_library(FASTCV_LIB fastcvopt)
+option(REQUIRE_FASTCV "fail if FastCV is unavailable" OFF)
+if(FASTCV_INCLUDE_DIR AND FASTCV_LIB)
+  set(WITH_FASTCV ON)
+  message(STATUS "FastCV: ON (${FASTCV_LIB})")
+else()
+  set(WITH_FASTCV OFF)
+  if(REQUIRE_FASTCV)
+    message(FATAL_ERROR "FastCV required but fastcv.h / libfastcvopt not found")
+  endif()
+  message(WARNING "FastCV: OFF (fastcv.h / libfastcvopt not found), OpenCV LK is used")
+endif()
+
+add_library(tracking_odom_core SHARED src/flow_estimator.cpp src/fastcv_lk.cpp)
 target_include_directories(tracking_odom_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
 target_link_libraries(tracking_odom_core ${OpenCV_LIBS})
 target_include_directories(tracking_odom_core SYSTEM PUBLIC ${OpenCV_INCLUDE_DIRS})
+if(WITH_FASTCV)
+  target_compile_definitions(tracking_odom_core PRIVATE TRACKING_ODOM_WITH_FASTCV)
+  target_include_directories(tracking_odom_core SYSTEM PRIVATE ${FASTCV_INCLUDE_DIR})
+  target_link_libraries(tracking_odom_core ${FASTCV_LIB})
+endif()
 
 add_library(tracking_odom_component SHARED src/flow_node.cpp)
 target_link_libraries(tracking_odom_component tracking_odom_core ${OpenCV_LIBS})

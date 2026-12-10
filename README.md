@@ -40,6 +40,18 @@ Alternatives considered:
   (one owner per camera). For odometry the camera has to run all the time
   anyway, so `tracking_odom` should be the only owner of the tracking camera.
 
+## CPU load
+
+Per frame pair (640x360, RB3 Gen 2): OpenCV Lucas-Kanade cost ~30 ms of CPU (it spreads over all
+cores), the Gaussian sigma 8 of the DoG ~22 ms, `goodFeaturesToTrack` ~10 ms. The node therefore
+used about two cores at 30 fps. Now: LK on Qualcomm FastCV (`use_fastcv`, NEON or the Hexagon DSP
+with `fastcv_mode: 2`), the wide DoG blur on a 1/4 size image, corners on the half-resolution image
+and the noise / texture statistics refreshed every `stats_every` frames: ~16 ms of CPU per frame
+(~12 ms with DSP offload) at unchanged accuracy (`flow_synthetic_test --fastcv 0`, 10/10).
+FastCV needs `fastcv.h` + `libfastcvopt` at build time (optional; `-DREQUIRE_FASTCV=ON` makes it
+mandatory) and, for the DSP mode, the FastRPC device for the process user.
+`flow_synthetic_test [--fastcv MODE] [--full-res-corners]` compares the backends.
+
 ## Process rights
 
 The qmmf client needs: a user in the `video` group (DRM device and DMA heap), `AmbientCapabilities=CAP_SYS_PTRACE` (buffer fds
